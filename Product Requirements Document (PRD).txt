@@ -514,3 +514,65 @@ This Product Requirements Document outlines the development of JARVIS, a locally
 
 This refined PRD should provide even more clarity and a solid roadmap. Remember to create a .env file for your secrets and configurations and add it to your .gitignore! Good luck with Project JARVIS!
 
+12. Current Implementation Snapshot (November 2025)
+
+Purpose: capture the factual state of the repo so contributors can plan grounded next steps.
+
+- LangGraph orchestrator with two nodes (`parse_input` ➜ `route_task`) and one supported task (`summarize`).
+- Single Summarization agent that calls Ollama using the configured `OLLAMA_MODEL`.
+- CLI harness (`main.py`) for manual runs; no API server, persistence, or MCP services yet.
+- No STM/LTM modules, embeddings pipeline, or Supabase connectivity.
+- No automated tests, Docker assets, or deployment automation in-tree.
+
+Key technical risks:
+
+- `LLMInterface` references `ResponseError` without importing it, causing a `NameError` on any Ollama HTTP error.
+- Input parsing assumes perfectly formatted JSON from the LLM; there is no repair, retry, or schema validation loop.
+- Blocking agent calls lack timeouts/retries, so the orchestrator will hang if the model stalls.
+- `requirements.txt` has no version pins, which increases the chance of breaking changes (especially for LangGraph + Ollama clients).
+
+13. Next-Stage Execution Plan
+
+Stage A – **Foundations (≈1 week)**
+- Introduce a `config.py` module (Pydantic `BaseSettings`) that centralizes environment profiles (dev/test/prod), model registry, MCP endpoints, and feature flags.
+- Formalize logging/tracing (structured logs, correlation IDs, LangGraph callbacks) and add telemetry hooks for success/failure metrics.
+- Harden Ollama calls with retries, circuit breakers, and graceful fallbacks to lighter models.
+
+Stage B – **Memory & Data Plane (≈2 weeks)**
+- Implement `memory_manager.py` with STM reducers plus LTM integration against Supabase/Postgres + pgvector.
+- Define schemas for `MemoryRecord`, `Experience`, and `SkillProfile`; expose CRUD + semantic search APIs.
+- Ship SQL migrations/bootstrap scripts and unit tests that run against a local Postgres container.
+
+Stage C – **Multi-LLM Routing (≈2 weeks)**
+- Build an `LLMRouter` that knows about three pools: Local Reasoner (20B), Local Light Instruct (8B), Hosted Premium (ChatGPT/Gemini/Grok).
+- Track latency, cost, accuracy feedback per call (stored as telemetry memories) and feed this into routing heuristics.
+- Provide policy templates (cost-sensitive, latency-sensitive, accuracy-sensitive) selectable via config or user directive.
+
+Stage D – **Skill & MCP Lifecycle (≈2 weeks)**
+- Deliver first MCP services (File + Utility) with OpenAPI contracts and health checks.
+- Create a Skill Registry (likely a Supabase table + in-memory cache) describing each agent/MCP: IO schema, auth, reliability, resource cost.
+- Implement the Toolsmith workflow: when the orchestrator detects a missing capability, it can scaffold a new MCP (FastAPI template), run smoke tests, register it, and log the new skill in memory.
+
+Stage E – **Executive Planning Layer (≈2 weeks)**
+- Add an Executive (meta-reasoning) LangGraph subgraph that performs deliberative planning, model selection, and reflection.
+- Equip the Executive with access to episodic memories (recent traces), semantic knowledge (aggregated facts), and procedural knowledge (skills registry) to mimic human-like introspection.
+- After each workflow, run a reflection step that updates success/failure stats, adjusts routing weights, and schedules MCP refinements when recurring issues are detected.
+
+Each stage must ship with tests (unit + integration), updated docs, and telemetry dashboards to prove readiness.
+
+14. Cognitive Abstraction Layers (Design Reference)
+
+1. **Perception Layer** – normalizes user input, applies lightweight classifiers (local 8B model) for intent/entity detection, tags urgency and modality.
+2. **Working Memory Layer** – STM implemented as LangGraph state reducers capturing the last N interactions, open tasks, scratchpads.
+3. **Experience Layer** – episodic LTM (Supabase + pgvector) storing full task transcripts, outcomes, and lessons learned.
+4. **Skill Layer** – registry of agents/MCP services with metadata (IO schema, auth, reliability, cost). Used for tool discovery and routing.
+5. **Meta-Reasoning Layer (Executive)** – leverages high-capacity reasoning models (local 20B or hosted premium) for planning, decomposition, and arbitration between skills/models.
+6. **Reflection Layer** – evaluates outcomes, updates memories, tunes routing weights, and triggers the Toolsmith workflow when new capabilities are required.
+
+These layers should be modeled as modular LangGraph nodes/subgraphs so they can evolve independently and be tested in isolation.
+
+15. Orchestration Stack Guidance
+
+- **LangChain + LangGraph vs. CrewAI**: LangGraph (built on LangChain) provides explicit control over dynamic DAGs, persistence, and retries, which is essential for self-improving orchestrators. CrewAI’s opinionated “crew” model is less flexible for spawning new tools/MCP services or injecting custom cognitive layers. Stick with LangChain primitives (tools, retrievers, output parsers) and LangGraph for control flow.
+- Standardize all new development on LangChain 0.2+/LangGraph 0.1+ APIs to access Runnable configuration, graph checkpoints, and streaming support.
+- Re-evaluate alternative frameworks only after V1 when stability is proven; avoid splitting effort across multiple orchestration stacks.
